@@ -50,3 +50,23 @@ Las credenciales de prueba son `admin@admin.com` y `cliente@cliente.com`, ambas 
 ## Mercado Pago
 
 El backend crea preferencias de Checkout Pro con precios obtenidos de MongoDB, URLs de retorno de `FRONTEND_URL` y webhook de `BACKEND_URL`. El token privado solo se configura en el backend. Para probar notificaciones de Mercado Pago, `BACKEND_URL` debe ser una URL pública alcanzable por Mercado Pago (por ejemplo, el servicio desplegado o un túnel HTTPS).
+
+## Deploy en Render
+
+1. **MongoDB Atlas → Network Access**: agregá la regla `0.0.0.0/0` (Render no tiene IP fija; sin esta regla el servicio no puede conectarse a la BD y se cae).
+2. En [render.com](https://render.com) → **New → Web Service** → conectá el repositorio. El `render.yaml` de la raíz precarga la configuración (build `npm install`, start `npm start`, health check `/api/health`).
+3. Cargá estas **Environment Variables** (valores en tu `.env` local):
+
+   | Variable | Valor |
+   |---|---|
+   | `MONGODB_URI` | tu URI de Atlas |
+   | `JWT_SECRET` | tu clave secreta |
+   | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | credenciales de Cloudinary |
+   | `MP_ACCESS_TOKEN` | Access Token de Mercado Pago (entorno TEST) |
+   | `FRONTEND_URL` | `https://agustinalba98.github.io` (origen del front, para CORS) |
+   | `FRONTEND_BASE_PATH` | `/HTML-A-React-MockAPI` (base del router en el front) |
+   | `BACKEND_URL` | la URL pública del propio servicio (p. ej. `https://ecommerce-backend-xxxx.onrender.com`) — se usa para el webhook de Mercado Pago |
+
+4. Deploy → verificá `https://<tu-servicio>.onrender.com/api/health` → debe responder `{"status":"ok"}`.
+
+> Nota: en el plan gratuito el servicio se suspende por inactividad y tarda ~50 s en despertar en la primera request.
