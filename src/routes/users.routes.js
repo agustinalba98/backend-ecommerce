@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { asyncHandler } from '../middlewares/async.middleware.js';
 import { requireAdmin, verifyToken } from '../middlewares/auth.middleware.js';
 import { upload } from '../middlewares/upload.middleware.js';

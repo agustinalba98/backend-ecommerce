@@ -20,13 +20,16 @@ export async function createPreference(req, res) {
   const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
   const frontendBasePath = (process.env.FRONTEND_BASE_PATH || '').replace(/^\/?/, '/').replace(/\/$/, '');
   const backendUrl = (process.env.BACKEND_URL || '').replace(/\/$/, '');
+  // MercadoPago rechaza auto_return cuando back_url.success apunta a localhost:
+  // en local se omite y MP muestra el botón "Volver al sitio" en vez de redirigir solo.
+  const isLocalFrontend = /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(frontendUrl);
   const client = new MercadoPagoConfig({ accessToken: process.env.MP_ACCESS_TOKEN, options: { timeout: 5000 } });
   const preference = new Preference(client);
   const result = await preference.create({ body: {
     items,
     payer: { email: req.user.email },
     back_urls: { success: `${frontendUrl}${frontendBasePath}/payment/success`, failure: `${frontendUrl}${frontendBasePath}/payment/failure`, pending: `${frontendUrl}${frontendBasePath}/payment/pending` },
-    auto_return: 'approved',
+    ...(isLocalFrontend ? {} : { auto_return: 'approved' }),
     ...(backendUrl ? { notification_url: `${backendUrl}/api/payments/webhook` } : {}),
     external_reference: req.user.id,
   } });
