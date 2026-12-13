@@ -1,4 +1,4 @@
-import { MercadoPagoConfig, Payment, Preference } from 'mercadopago';
+import { MercadoPagoConfig, Preference } from 'mercadopago';
 import mongoose from 'mongoose';
 import Product from '../models/product.model.js';
 import Order from '../models/Order.model.js';
@@ -50,6 +50,27 @@ const PAYMENT_STATUS = {
   authorized: 'pending',
 };
 
+// Consulta el pago en la API de Mercado Pago. Según cómo se haya creado la app
+// en MP, el recurso es /payments o /collections (API de Orders): se prueba uno
+// y se cae al otro. Se usa fetch directo porque el SDK solo conoce /payments.
+async function fetchPayment(paymentId) {
+  const headers = { Authorization: `Bearer ${process.env.MP_ACCESS_TOKEN}` };
+  for (const resource of ['payments', 'collections']) {
+    const response = await fetch(`https://api.mercadopago.com/${resource}/${paymentId}`, { headers });
+    if (response.ok) return response.json();
+  }
+  return null;
+}
+
+// La external_reference de la preferencia es el id de la orden. En preferencias
+// antiguas era el id del usuario: en ese caso se toma su última orden pendiente.
+async function findOrder(reference) {
+  if (!mongoose.isValidObjectId(reference)) return null;
+  const order = await Order.findById(reference);
+  if (order) return order;
+  return Order.findOne({ userId: reference, paymentStatus: 'pending' }).sort({ createdAt: -1 });
+}
+
 export async function webhook(req, res) {
   // Mercado Pago notifica por query (?type=payment&data.id=...) o por body JSON.
   const type = req.body?.type ?? req.query.type ?? req.query.topic;
@@ -59,15 +80,16 @@ export async function webhook(req, res) {
   if (type !== 'payment' || !paymentId) return res.sendStatus(200);
 
   try {
-    const client = new MercadoPagoConfig({ accessToken: process.env.MP_ACCESS_TOKEN });
     // La información del pago se consulta en la API de MP: nadie puede falsificar el estado
     // enviando una notificación inventada a este endpoint.
-    const payment = await new Payment(client).get({ id: String(paymentId) });
+    const payment = await fetchPayment(String(paymentId));
+    if (!payment) throw new Error(`pago ${paymentId} no encontrado en la API de MP`);
     const paymentStatus = PAYMENT_STATUS[payment.status];
-    const orderId = payment.external_reference;
-    if (paymentStatus && mongoose.isValidObjectId(orderId)) {
-      await Order.findByIdAndUpdate(orderId, { paymentStatus });
-      console.log(`Webhook: orden ${orderId} → ${paymentStatus} (pago ${paymentId}: ${payment.status})`);
+    const order = paymentStatus ? await findOrder(payment.external_reference) : null;
+    if (order && order.paymentStatus !== paymentStatus) {
+      order.paymentStatus = paymentStatus;
+      await order.save();
+      console.log(`Webhook: orden ${order._id} → ${paymentStatus} (pago ${paymentId}: ${payment.status})`);
     }
   } catch (error) {
     // MP puede avisar antes de que el pago sea consultable; se responde igual y MP reintenta.
