@@ -1,30 +1,11 @@
-// importamos express framework
-import dotenv from "dotenv";
-dotenv.config();
+import 'dotenv/config';
+import app from './app.js';
+import connectDB from './config/db.js';
 
-import mongoose from "mongoose";
-import dns from "dns";
-import app from "./app.js";
-
-dns.setServers(["8.8.8.8", "1.1.1.1"]);
-
-const MONGODB_URI = process.env.MONGODB_URI;
-
-const PORT = process.env.PORT || 3000; //http://localhost:3000
-
-
-
-mongoose.connect(MONGODB_URI).then(() => {
-    console.log("Conectado a MongoDB correctamente!");
-
-    //Iniciar el servidor y ponerlo a escuchar en el puerto escpecificado
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`)
-})
-
-}).catch((error) => {
-    console.log(error)
-})
+const port = process.env.PORT || 3000;
+if (!process.env.JWT_SECRET) throw new Error('Falta configurar JWT_SECRET.');
+await connectDB();
+app.listen(port, () => console.log(`Servidor escuchando en puerto ${port}`));
 
 
 
