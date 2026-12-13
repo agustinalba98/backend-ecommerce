@@ -1,6 +1,7 @@
-import { MercadoPagoConfig, Preference } from 'mercadopago';
+import { MercadoPagoConfig, Payment, Preference } from 'mercadopago';
 import mongoose from 'mongoose';
 import Product from '../models/product.model.js';
+import Order from '../models/Order.model.js';
 
 export async function createPreference(req, res) {
   if (!process.env.MP_ACCESS_TOKEN) return res.status(503).json({ message: 'Mercado Pago todavía no está configurado en el servidor.' });
@@ -31,15 +32,46 @@ export async function createPreference(req, res) {
     back_urls: { success: `${frontendUrl}${frontendBasePath}/payment/success`, failure: `${frontendUrl}${frontendBasePath}/payment/failure`, pending: `${frontendUrl}${frontendBasePath}/payment/pending` },
     ...(isLocalFrontend ? {} : { auto_return: 'approved' }),
     ...(backendUrl ? { notification_url: `${backendUrl}/api/payments/webhook` } : {}),
-    external_reference: req.user.id,
+    // La referencia permite al webhook saber qué orden actualizar con el estado del pago.
+    external_reference: mongoose.isValidObjectId(req.body.orderId) ? String(req.body.orderId) : req.user.id,
   } });
   res.status(201).json({ init_point: result.init_point, preference_id: result.id });
 }
 
+// Estado del pago en MercadoPago → estado de la orden en nuestra base.
+const PAYMENT_STATUS = {
+  approved: 'approved',
+  rejected: 'rejected',
+  cancelled: 'rejected',
+  refunded: 'rejected',
+  charged_back: 'rejected',
+  pending: 'pending',
+  in_process: 'pending',
+  authorized: 'pending',
+};
+
 export async function webhook(req, res) {
-  // Mercado Pago requiere una confirmación rápida; el procesamiento detallado puede extenderse luego.
-  if (req.query.type === 'payment' || req.body?.type === 'payment') {
-    console.log('Notificación de pago recibida:', req.body?.data?.id || req.query['data.id'] || 'sin ID');
+  // Mercado Pago notifica por query (?type=payment&data.id=...) o por body JSON.
+  const type = req.body?.type ?? req.query.type ?? req.query.topic;
+  const paymentId = req.body?.data?.id ?? req.query['data.id'] ?? (type === 'payment' ? req.query.id : undefined);
+
+  // Siempre se responde 200, aunque no haya nada que procesar, para que MP no reintente.
+  if (type !== 'payment' || !paymentId) return res.sendStatus(200);
+
+  try {
+    const client = new MercadoPagoConfig({ accessToken: process.env.MP_ACCESS_TOKEN });
+    // La información del pago se consulta en la API de MP: nadie puede falsificar el estado
+    // enviando una notificación inventada a este endpoint.
+    const payment = await new Payment(client).get({ id: String(paymentId) });
+    const paymentStatus = PAYMENT_STATUS[payment.status];
+    const orderId = payment.external_reference;
+    if (paymentStatus && mongoose.isValidObjectId(orderId)) {
+      await Order.findByIdAndUpdate(orderId, { paymentStatus });
+      console.log(`Webhook: orden ${orderId} → ${paymentStatus} (pago ${paymentId}: ${payment.status})`);
+    }
+  } catch (error) {
+    // MP puede avisar antes de que el pago sea consultable; se responde igual y MP reintenta.
+    console.error('Webhook: no se pudo procesar la notificación:', error.message);
   }
   res.sendStatus(200);
 }
